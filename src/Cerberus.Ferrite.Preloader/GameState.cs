@@ -14,6 +14,7 @@ internal static class GameState
         public long? PositionChanges { get; init; }
         public int? CollidersDisabled { get; init; }
         public int? BehavioursDisabled { get; init; }
+        public IReadOnlyDictionary<string, int>? EntitiesByType { get; init; }
     }
 
     private static FieldInfo? _activePlayers;
@@ -40,7 +41,34 @@ internal static class GameState
             PositionChanges = ReadLong(_positionChanges),
             CollidersDisabled = ReadInt(_collidersDisabled),
             BehavioursDisabled = ReadInt(_behavioursDisabled),
+            EntitiesByType = ReadEntitiesByType(),
         };
+    }
+
+    private static IReadOnlyDictionary<string, int>? ReadEntitiesByType()
+    {
+        if (_saveList == null)
+            return null;
+        try
+        {
+            var collection = _saveList.GetValue(null);
+            if (collection is not System.Collections.IEnumerable enumerable)
+                return null;
+            var counts = new Dictionary<string, int>(256);
+            foreach (var entity in enumerable)
+            {
+                if (entity == null)
+                    continue;
+                var name = entity.GetType().Name;
+                counts.TryGetValue(name, out var current);
+                counts[name] = current + 1;
+            }
+            return counts;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static void Resolve()

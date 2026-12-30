@@ -9,7 +9,7 @@ namespace Cerberus.Ferrite;
 
 internal static class MetricsServer
 {
-    private const int Port = 28099;
+    private const int DefaultPort = 28099;
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
     public static void Start(PreloadContext context)
@@ -22,9 +22,15 @@ internal static class MetricsServer
     {
         try
         {
-            var listener = new TcpListener(IPAddress.Loopback, Port);
+            var port = DefaultPort;
+            var portVar = Environment.GetEnvironmentVariable("CERBERUS_PORT");
+            if (!string.IsNullOrEmpty(portVar) && int.TryParse(portVar, out var parsed) && parsed is > 0 and < 65536)
+                port = parsed;
+            var bindVar = Environment.GetEnvironmentVariable("CERBERUS_BIND");
+            var bind = string.IsNullOrEmpty(bindVar) ? IPAddress.Loopback : IPAddress.Parse(bindVar);
+            var listener = new TcpListener(bind, port);
             listener.Start();
-            context.Log("metrics listening on 127.0.0.1:" + Port);
+            context.Log("metrics listening on " + bind + ":" + port);
             while (true)
             {
                 var client = listener.AcceptTcpClient();
@@ -80,6 +86,7 @@ internal static class MetricsServer
             game_started = AgentState.GameStarted,
             players = gameState.Players,
             entities = gameState.Entities,
+            entities_by_type = gameState.EntitiesByType,
             memory = new
             {
                 gc_total_bytes = GC.GetTotalMemory(false),
@@ -136,6 +143,25 @@ internal static class MetricsServer
             var seconds = group.Sum(p => p.TotalTicks) / (double)Stopwatch.Frequency;
             sb.AppendLine("cerberus_probe_time_seconds_total{method=\"" + EscapeLabel(group.Key) + "\"} " + seconds.ToString("F6", System.Globalization.CultureInfo.InvariantCulture));
         }
+        sb.AppendLine("# HELP cerberus_probe_duration_seconds Wall time distribution of probed method calls.");
+        sb.AppendLine("# TYPE cerberus_probe_duration_seconds histogram");
+        foreach (var group in Probes.All().GroupBy(p => p.Name))
+        {
+            var label = EscapeLabel(group.Key);
+            long cumulative = 0;
+            for (var bucket = 0; bucket < Probes.BucketCount; bucket++)
+            {
+                cumulative += group.Sum(p => Probes.HistogramCount(p.Id, bucket));
+                var upper = Probes.BucketUpperBoundSeconds(bucket);
+                var le = double.IsPositiveInfinity(upper)
+                    ? "+Inf"
+                    : upper.ToString("G", System.Globalization.CultureInfo.InvariantCulture);
+                sb.AppendLine("cerberus_probe_duration_seconds_bucket{method=\"" + label + "\",le=\"" + le + "\"} " + cumulative);
+            }
+            var totalSeconds = group.Sum(p => p.TotalTicks) / (double)Stopwatch.Frequency;
+            sb.AppendLine("cerberus_probe_duration_seconds_sum{method=\"" + label + "\"} " + totalSeconds.ToString("F6", System.Globalization.CultureInfo.InvariantCulture));
+            sb.AppendLine("cerberus_probe_duration_seconds_count{method=\"" + label + "\"} " + group.Sum(p => p.Count));
+        }
 
         AppendMetric(sb, "cerberus_players", "gauge", "Active connected players.", gameState.Players);
         AppendMetric(sb, "cerberus_entities", "gauge", "Persistent entities tracked by the save system.", gameState.Entities);
@@ -145,6 +171,15 @@ internal static class MetricsServer
         AppendMetric(sb, "cerberus_position_changes_total", "counter", "Entity position changes as counted by the game.", gameState.PositionChanges);
         AppendMetric(sb, "cerberus_colliders_disabled", "gauge", "Colliders disabled by the network sleep system.", gameState.CollidersDisabled);
         AppendMetric(sb, "cerberus_behaviours_disabled", "gauge", "Behaviours disabled by the network sleep system.", gameState.BehavioursDisabled);
+        if (gameState.EntitiesByType != null)
+        {
+            sb.AppendLine("# HELP cerberus_entities_by_type Persistent entity count by entity class.");
+            sb.AppendLine("# TYPE cerberus_entities_by_type gauge");
+            foreach (var pair in gameState.EntitiesByType.OrderByDescending(p => p.Value))
+            {
+                sb.AppendLine("cerberus_entities_by_type{type=\"" + EscapeLabel(pair.Key) + "\"} " + pair.Value);
+            }
+        }
 
         AppendMetric(sb, "cerberus_uptime_seconds", "gauge", "Process uptime.", (DateTime.UtcNow - AgentState.StartedUtc).TotalSeconds);
         AppendMetric(sb, "cerberus_memory_private_bytes", "gauge", "Process private memory.", proc.PrivateMemorySize64);

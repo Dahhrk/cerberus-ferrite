@@ -14,9 +14,14 @@ deliberately small and the configuration surface does not exist yet.
 
 ## What it measures today
 
-- Per-method hit counts and wall time for the frame loop, fixed tick,
-  network message handling, entity spawn/destroy, and the save pipeline
-  (including compiler-generated save coroutines).
+- Per-method hit counts, wall time, and latency histograms for the frame
+  loop, fixed tick, network message handling, entity spawn/destroy, and the
+  save pipeline (including compiler-generated save coroutines). Histograms
+  are Prometheus-native, so `histogram_quantile(0.99, ...)` answers "how
+  bad are the spikes" instead of "what is the average".
+- Per-type entity breakdown: exactly which entity classes compose the
+  server (trees, doors, deployables, electricity), read live out of the
+  game's own entity set.
 - Game state read out of the running server: players, sleepers, persistent
   entity count, the game's own death/spawn/position counters, and the
   network sleep system's disabled collider/behaviour totals.
@@ -25,8 +30,10 @@ deliberately small and the configuration surface does not exist yet.
 
 Measured steady state on an idle worldsize-1000 server: `ServerMgr.Update`
 at 237/sec against the engine's 256 fps cap, `ServerMgr.FixedUpdate` at
-16.2/sec against the documented 16 Hz fixed tick, ~300us of main-thread work
-per frame.
+16.2/sec against the documented 16 Hz fixed tick, 93.7% of frames under
+0.5ms - with a single frame in the 100-250ms band, the kind of hitch that
+averages hide and histograms catch. A manual save of 918 entities measured
+34.5ms end to end through the synchronous save path.
 
 ## How it works
 
@@ -53,11 +60,21 @@ methods that only execute on rare live paths such as player connect.
 ## Overhead
 
 `tools/ProbeBench` measures the probe pair directly: ~75ns per probed call
-single-threaded on a Ryzen 9 5950X. The current probe set fires at frame
-and tick rate, which costs on the order of 20us of CPU per second, well
-under 0.01% of one core. Cache-line contention on a probe shared across 8
-threads costs roughly a third of throughput, so dense probing of hot
-multi-threaded methods will want padded counters in a future increment.
+single-threaded on a Ryzen 9 5950X, histogram bucketing included. The
+current probe set fires at frame and tick rate, which costs on the order
+of 20us of CPU per second, well under 0.01% of one core. Cache-line
+contention on a probe shared across 8 threads costs roughly a third of
+throughput, so dense probing of hot multi-threaded methods will want
+padded counters in a future increment.
+
+## Configuration
+
+Environment variables, read at server start:
+
+- `CERBERUS_PORT` - metrics port, default 28099
+- `CERBERUS_BIND` - bind address, default 127.0.0.1. Loopback is the safe
+  default; the endpoint is unauthenticated, so binding wider exposes live
+  server internals to anyone who can reach the port
 
 ## Endpoints
 

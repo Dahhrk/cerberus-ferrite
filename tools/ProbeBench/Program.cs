@@ -5,8 +5,18 @@ namespace ProbeBench;
 internal static class Program
 {
     private const int MaxProbes = 4096;
+    private const int BucketCount = 13;
     private static readonly long[] Counts = new long[MaxProbes];
     private static readonly long[] Ticks = new long[MaxProbes];
+    private static readonly long[] Histograms = new long[MaxProbes * BucketCount];
+    private static readonly long[] BucketBoundsTicks = new long[12];
+
+    static Program()
+    {
+        double[] bounds = { 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5 };
+        for (var i = 0; i < bounds.Length; i++)
+            BucketBoundsTicks[i] = (long)(bounds[i] * Stopwatch.Frequency);
+    }
 
     private static long Enter(int id)
     {
@@ -17,8 +27,20 @@ internal static class Program
 
     private static void Exit(int id, long startTimestamp)
     {
-        if ((uint)id < MaxProbes)
-            Interlocked.Add(ref Ticks[id], Stopwatch.GetTimestamp() - startTimestamp);
+        if ((uint)id >= MaxProbes)
+            return;
+        var elapsed = Stopwatch.GetTimestamp() - startTimestamp;
+        Interlocked.Add(ref Ticks[id], elapsed);
+        var bucket = BucketCount - 1;
+        for (var i = 0; i < BucketBoundsTicks.Length; i++)
+        {
+            if (elapsed <= BucketBoundsTicks[i])
+            {
+                bucket = i;
+                break;
+            }
+        }
+        Interlocked.Increment(ref Histograms[id * BucketCount + bucket]);
     }
 
     private static int Main(string[] args)
