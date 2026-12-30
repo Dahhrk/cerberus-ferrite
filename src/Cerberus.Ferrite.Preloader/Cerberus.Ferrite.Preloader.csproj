@@ -18,6 +18,10 @@
       <HintPath>C:\rust-ferrite\bin\Mono.Cecil.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="Mono.Cecil.Rocks">
+      <HintPath>C:\rust-ferrite\bin\Mono.Cecil.Rocks.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
 </Project>

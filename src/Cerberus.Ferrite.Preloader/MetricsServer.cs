@@ -63,18 +63,22 @@ internal static class MetricsServer
             stream.Write(header, 0, header.Length);
             stream.Write(payload, 0, payload.Length);
         }
-        catch
+        catch (Exception ex)
         {
+            AgentState.Context?.LogError("metrics serve failed: " + ex.GetType().Name + ": " + ex.Message);
         }
     }
 
     private static string RenderMetrics()
     {
         var proc = Process.GetCurrentProcess();
+        var gameState = GameState.Read();
         var metrics = new
         {
             uptime_seconds = (DateTime.UtcNow - AgentState.StartedUtc).TotalSeconds,
             game_started = AgentState.GameStarted,
+            players = gameState.Players,
+            entities = gameState.Entities,
             memory = new
             {
                 gc_total_bytes = GC.GetTotalMemory(false),
@@ -89,7 +93,12 @@ internal static class MetricsServer
                 total_processor_ms = proc.TotalProcessorTime.TotalMilliseconds,
                 threads = proc.Threads.Count,
             },
-            probes = Probes.All().ToDictionary(p => p.Name, p => p.Count),
+            probes = Probes.All().GroupBy(p => p.Name).ToDictionary(g => g.Key, g => new
+            {
+                hits = g.Sum(p => p.Count),
+                total_ms = Math.Round(g.Sum(p => p.TotalTicks) / (double)Stopwatch.Frequency * 1000, 3),
+                avg_us = g.Sum(p => p.Count) > 0 ? Math.Round(g.Sum(p => p.TotalTicks) / (double)Stopwatch.Frequency * 1_000_000 / g.Sum(p => p.Count), 2) : 0,
+            }),
         };
         return JsonSerializer.Serialize(metrics, JsonOpts);
     }
@@ -101,6 +110,8 @@ internal static class MetricsServer
             id = p.Id,
             name = p.Name,
             hits = p.Count,
+            total_ms = Math.Round(p.TotalTicks / (double)Stopwatch.Frequency * 1000, 3),
+            avg_us = p.Count > 0 ? Math.Round(p.TotalTicks / (double)Stopwatch.Frequency * 1_000_000 / p.Count, 2) : 0,
         });
         return JsonSerializer.Serialize(probes, JsonOpts);
     }
