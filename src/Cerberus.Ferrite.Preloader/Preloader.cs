@@ -19,7 +19,7 @@ public sealed class AgentPreloader : IPreloader
             context.Log("game starting");
         };
         context.BeforeSceneLoad += () => context.Log("before scene load");
-        context.PatchAssembly("Assembly-CSharp", PatchGameAssembly, "cerberus-probes-v4");
+        context.PatchAssembly("Assembly-CSharp", PatchGameAssembly, "cerberus-probes-v5");
         MetricsServer.Start(context);
     }
 
@@ -39,7 +39,7 @@ public sealed class AgentPreloader : IPreloader
 
                 var probeName = ProbeName(type, method);
                 var id = Probes.Register(probeName);
-                if (WeaveTimingProbe(assembly.MainModule, method, id))
+                if (WeaveTimingProbe(assembly.MainModule, method, id, probeName))
                 {
                     woven++;
                     AgentState.Context?.Log("woven timing probe into " + probeName);
@@ -87,7 +87,7 @@ public sealed class AgentPreloader : IPreloader
         return type.Name + "." + method.Name;
     }
 
-    private static bool WeaveTimingProbe(ModuleDefinition module, MethodDefinition method, int probeId)
+    private static bool WeaveTimingProbe(ModuleDefinition module, MethodDefinition method, int probeId, string probeName)
     {
         try
         {
@@ -102,6 +102,7 @@ public sealed class AgentPreloader : IPreloader
             var il = method.Body.GetILProcessor();
             var first = method.Body.Instructions[0];
             il.InsertBefore(first, il.Create(OpCodes.Ldc_I4, probeId));
+            il.InsertBefore(first, il.Create(OpCodes.Ldstr, probeName));
             il.InsertBefore(first, il.Create(OpCodes.Call, enterRef));
             il.InsertBefore(first, il.Create(OpCodes.Stloc, timestampLocal));
 

@@ -38,10 +38,14 @@ public static class Probes
         return id;
     }
 
-    public static long Enter(int id)
+    public static long Enter(int id, string name)
     {
         if ((uint)id < MaxProbes)
+        {
+            if (Names[id] == null)
+                Names[id] = name;
             Interlocked.Increment(ref Counts[id]);
+        }
         return Stopwatch.GetTimestamp();
     }
 
@@ -66,8 +70,7 @@ public static class Probes
 
     public static IEnumerable<(int Id, string Name, long Count, long TotalTicks)> All()
     {
-        var max = Math.Min(_nextId + 1, MaxProbes);
-        for (var i = 0; i < max; i++)
+        for (var i = 0; i < MaxProbes; i++)
         {
             if (Names[i] is { } name)
                 yield return (i, name, Interlocked.Read(ref Counts[i]), Interlocked.Read(ref Ticks[i]));
