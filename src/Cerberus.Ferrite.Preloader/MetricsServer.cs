@@ -51,15 +51,16 @@ internal static class MetricsServer
             var parts = requestLine.Split(' ');
             var path = parts.Length >= 2 ? parts[1] : "/";
 
-            var (status, body) = path switch
+            var (status, contentType, body) = path switch
             {
-                "/" or "/metrics" => ("200 OK", RenderMetrics()),
-                "/probes" => ("200 OK", RenderProbes()),
-                _ => ("404 Not Found", "{\"error\":\"unknown path\"}"),
+                "/" or "/json" => ("200 OK", "application/json", RenderMetrics()),
+                "/probes" => ("200 OK", "application/json", RenderProbes()),
+                "/metrics" => ("200 OK", "text/plain; version=0.0.4", RenderPrometheus()),
+                _ => ("404 Not Found", "application/json", "{\"error\":\"unknown path\"}"),
             };
             var payload = Encoding.UTF8.GetBytes(body);
             var header = Encoding.ASCII.GetBytes(
-                "HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nContent-Length: " + payload.Length + "\r\nConnection: close\r\n\r\n");
+                "HTTP/1.1 " + status + "\r\nContent-Type: " + contentType + "\r\nContent-Length: " + payload.Length + "\r\nConnection: close\r\n\r\n");
             stream.Write(header, 0, header.Length);
             stream.Write(payload, 0, payload.Length);
         }
@@ -114,5 +115,66 @@ internal static class MetricsServer
             avg_us = p.Count > 0 ? Math.Round(p.TotalTicks / (double)Stopwatch.Frequency * 1_000_000 / p.Count, 2) : 0,
         });
         return JsonSerializer.Serialize(probes, JsonOpts);
+    }
+
+    private static string RenderPrometheus()
+    {
+        var sb = new StringBuilder();
+        var proc = Process.GetCurrentProcess();
+        var gameState = GameState.Read();
+
+        sb.AppendLine("# HELP cerberus_probe_calls_total Probe hit count.");
+        sb.AppendLine("# TYPE cerberus_probe_calls_total counter");
+        foreach (var group in Probes.All().GroupBy(p => p.Name))
+        {
+            sb.AppendLine("cerberus_probe_calls_total{method=\"" + EscapeLabel(group.Key) + "\"} " + group.Sum(p => p.Count));
+        }
+        sb.AppendLine("# HELP cerberus_probe_time_seconds_total Total wall time inside probed methods.");
+        sb.AppendLine("# TYPE cerberus_probe_time_seconds_total counter");
+        foreach (var group in Probes.All().GroupBy(p => p.Name))
+        {
+            var seconds = group.Sum(p => p.TotalTicks) / (double)Stopwatch.Frequency;
+            sb.AppendLine("cerberus_probe_time_seconds_total{method=\"" + EscapeLabel(group.Key) + "\"} " + seconds.ToString("F6", System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        AppendMetric(sb, "cerberus_players", "gauge", "Active connected players.", gameState.Players);
+        AppendMetric(sb, "cerberus_entities", "gauge", "Persistent entities tracked by the save system.", gameState.Entities);
+        AppendMetric(sb, "cerberus_sleepers", "gauge", "Sleeping players.", gameState.Sleepers);
+        AppendMetric(sb, "cerberus_deaths_total", "counter", "Entity deaths as counted by the game.", gameState.Deaths);
+        AppendMetric(sb, "cerberus_spawns_total", "counter", "Entity spawns as counted by the game.", gameState.Spawns);
+        AppendMetric(sb, "cerberus_position_changes_total", "counter", "Entity position changes as counted by the game.", gameState.PositionChanges);
+        AppendMetric(sb, "cerberus_colliders_disabled", "gauge", "Colliders disabled by the network sleep system.", gameState.CollidersDisabled);
+        AppendMetric(sb, "cerberus_behaviours_disabled", "gauge", "Behaviours disabled by the network sleep system.", gameState.BehavioursDisabled);
+
+        AppendMetric(sb, "cerberus_uptime_seconds", "gauge", "Process uptime.", (DateTime.UtcNow - AgentState.StartedUtc).TotalSeconds);
+        AppendMetric(sb, "cerberus_memory_private_bytes", "gauge", "Process private memory.", proc.PrivateMemorySize64);
+        AppendMetric(sb, "cerberus_memory_working_set_bytes", "gauge", "Process working set.", proc.WorkingSet64);
+        AppendMetric(sb, "cerberus_memory_gc_bytes", "gauge", "GC total memory.", GC.GetTotalMemory(false));
+        AppendMetric(sb, "cerberus_cpu_seconds_total", "counter", "Total processor time.", proc.TotalProcessorTime.TotalSeconds);
+        AppendMetric(sb, "cerberus_threads", "gauge", "Process thread count.", proc.Threads.Count);
+        for (var gen = 0; gen <= 2; gen++)
+        {
+            sb.AppendLine("cerberus_gc_collections_total{gen=\"" + gen + "\"} " + GC.CollectionCount(gen));
+        }
+        return sb.ToString();
+    }
+
+    private static void AppendMetric(StringBuilder sb, string name, string type, string help, object? value)
+    {
+        if (value == null)
+            return;
+        sb.AppendLine("# HELP " + name + " " + help);
+        sb.AppendLine("# TYPE " + name + " " + type);
+        var formatted = value switch
+        {
+            double d => d.ToString("F6", System.Globalization.CultureInfo.InvariantCulture),
+            _ => value.ToString()!,
+        };
+        sb.AppendLine(name + " " + formatted);
+    }
+
+    private static string EscapeLabel(string value)
+    {
+        return value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n");
     }
 }

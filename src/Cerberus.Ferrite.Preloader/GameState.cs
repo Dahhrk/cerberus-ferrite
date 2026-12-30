@@ -4,15 +4,43 @@ namespace Cerberus.Ferrite;
 
 internal static class GameState
 {
+    public readonly struct Snapshot
+    {
+        public int? Players { get; init; }
+        public int? Entities { get; init; }
+        public int? Sleepers { get; init; }
+        public long? Deaths { get; init; }
+        public long? Spawns { get; init; }
+        public long? PositionChanges { get; init; }
+        public int? CollidersDisabled { get; init; }
+        public int? BehavioursDisabled { get; init; }
+    }
+
     private static FieldInfo? _activePlayers;
+    private static FieldInfo? _sleepingPlayers;
     private static FieldInfo? _saveList;
+    private static FieldInfo? _deaths;
+    private static FieldInfo? _spawns;
+    private static FieldInfo? _positionChanges;
+    private static FieldInfo? _collidersDisabled;
+    private static FieldInfo? _behavioursDisabled;
     private static bool _resolved;
 
-    public static (int? Players, int? Entities) Read()
+    public static Snapshot Read()
     {
         if (!_resolved)
             Resolve();
-        return (ReadCount(_activePlayers), ReadCount(_saveList));
+        return new Snapshot
+        {
+            Players = ReadCount(_activePlayers),
+            Entities = ReadCount(_saveList),
+            Sleepers = ReadCount(_sleepingPlayers),
+            Deaths = ReadLong(_deaths),
+            Spawns = ReadLong(_spawns),
+            PositionChanges = ReadLong(_positionChanges),
+            CollidersDisabled = ReadInt(_collidersDisabled),
+            BehavioursDisabled = ReadInt(_behavioursDisabled),
+        };
     }
 
     private static void Resolve()
@@ -24,12 +52,25 @@ internal static class GameState
             if (gameAssembly == null)
                 return;
 
+            const BindingFlags statics = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
             var basePlayer = gameAssembly.GetType("BasePlayer");
             var baseEntity = gameAssembly.GetType("BaseEntity");
-            _activePlayers = basePlayer?.GetField("activePlayerList", BindingFlags.Public | BindingFlags.Static);
-            _saveList = baseEntity?.GetField("saveList", BindingFlags.Public | BindingFlags.Static);
+            var serverPerformance = gameAssembly.GetType("ServerPerformance");
+            var networkSleep = gameAssembly.GetType("NetworkSleep");
+            _activePlayers = basePlayer?.GetField("activePlayerList", statics);
+            _sleepingPlayers = basePlayer?.GetField("sleepingPlayerList", statics);
+            _saveList = baseEntity?.GetField("saveList", statics);
+            _deaths = serverPerformance?.GetField("deaths", statics);
+            _spawns = serverPerformance?.GetField("spawns", statics);
+            _positionChanges = serverPerformance?.GetField("position_changes", statics);
+            _collidersDisabled = networkSleep?.GetField("totalCollidersDisabled", statics);
+            _behavioursDisabled = networkSleep?.GetField("totalBehavioursDisabled", statics);
             _resolved = _activePlayers != null || _saveList != null;
-            AgentState.Context?.Log("game state resolved: players=" + (_activePlayers != null) + " entities=" + (_saveList != null));
+            AgentState.Context?.Log("game state resolved: players=" + (_activePlayers != null)
+                + " entities=" + (_saveList != null)
+                + " sleepers=" + (_sleepingPlayers != null)
+                + " perf_counters=" + (_deaths != null)
+                + " network_sleep=" + (_collidersDisabled != null));
         }
         catch (Exception ex)
         {
@@ -53,5 +94,36 @@ internal static class GameState
         {
             return null;
         }
+    }
+
+    private static int? ReadInt(FieldInfo? field)
+    {
+        try
+        {
+            if (field?.GetValue(null) is int value)
+                return value;
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
+    private static long? ReadLong(FieldInfo? field)
+    {
+        try
+        {
+            var value = field?.GetValue(null);
+            if (value is ulong u)
+                return (long)u;
+            if (value is long l)
+                return l;
+            if (value is int i)
+                return i;
+        }
+        catch
+        {
+        }
+        return null;
     }
 }

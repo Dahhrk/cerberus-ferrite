@@ -7,19 +7,20 @@
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <FerriteBin Condition="'$(FerriteBin)' == ''">C:\rust-ferrite\bin</FerriteBin>
   </PropertyGroup>
 
   <ItemGroup>
     <Reference Include="Ferrite.Mods.Preload">
-      <HintPath>C:\rust-ferrite\bin\Ferrite.Mods.Preload.dll</HintPath>
+      <HintPath>$(FerriteBin)\Ferrite.Mods.Preload.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="Mono.Cecil">
-      <HintPath>C:\rust-ferrite\bin\Mono.Cecil.dll</HintPath>
+      <HintPath>$(FerriteBin)\Mono.Cecil.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="Mono.Cecil.Rocks">
-      <HintPath>C:\rust-ferrite\bin\Mono.Cecil.Rocks.dll</HintPath>
+      <HintPath>$(FerriteBin)\Mono.Cecil.Rocks.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

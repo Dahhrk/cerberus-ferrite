@@ -19,33 +19,72 @@ public sealed class AgentPreloader : IPreloader
             context.Log("game starting");
         };
         context.BeforeSceneLoad += () => context.Log("before scene load");
-        context.PatchAssembly("Assembly-CSharp", PatchGameAssembly, "cerberus-probes-v3");
+        context.PatchAssembly("Assembly-CSharp", PatchGameAssembly, "cerberus-probes-v4");
         MetricsServer.Start(context);
     }
 
     private static void PatchGameAssembly(AssemblyDefinition assembly)
     {
         var woven = 0;
-        foreach (var type in assembly.MainModule.Types)
+        foreach (var type in assembly.MainModule.Types.SelectMany(AllTypes))
         {
-            if (type.Name is not ("ServerMgr" or "Bootstrap"))
+            if (!IsTargetType(type))
                 continue;
             foreach (var method in type.Methods)
             {
                 if (!method.HasBody || method.IsConstructor)
                     continue;
-                if (type.Name == "Bootstrap" && method.Name is not ("Init_Tier0" or "StartServer"))
+                if (!IsTargetMethod(type, method))
                     continue;
 
-                var id = Probes.Register(type.Name + "." + method.Name);
+                var probeName = ProbeName(type, method);
+                var id = Probes.Register(probeName);
                 if (WeaveTimingProbe(assembly.MainModule, method, id))
                 {
                     woven++;
-                    AgentState.Context?.Log("woven timing probe into " + type.Name + "." + method.Name);
+                    AgentState.Context?.Log("woven timing probe into " + probeName);
                 }
             }
         }
         AgentState.Context?.Log("patch complete: " + woven + " timing probes woven");
+    }
+
+    private static IEnumerable<TypeDefinition> AllTypes(TypeDefinition type)
+    {
+        yield return type;
+        foreach (var nested in type.NestedTypes)
+        {
+            foreach (var t in AllTypes(nested))
+                yield return t;
+        }
+    }
+
+    private static bool IsTargetType(TypeDefinition type)
+    {
+        if (type.Name is "ServerMgr" or "Bootstrap" or "SaveRestore" or "BaseEntity")
+            return true;
+        return type.IsNested && type.DeclaringType?.Name == "SaveRestore";
+    }
+
+    private static bool IsTargetMethod(TypeDefinition type, MethodDefinition method)
+    {
+        if (type.IsNested && type.DeclaringType?.Name == "SaveRestore")
+            return method.Name == "MoveNext";
+        return type.Name switch
+        {
+            "ServerMgr" => true,
+            "Bootstrap" => method.Name is "Init_Tier0" or "StartServer",
+            "SaveRestore" => method.Name is "Save" or "Load" or "SaveToStream",
+            "BaseEntity" => method.Name is "Spawn" or "DoServerDestroy" or "ServerInit" or "SpawnAsMapEntity",
+            _ => false,
+        };
+    }
+
+    private static string ProbeName(TypeDefinition type, MethodDefinition method)
+    {
+        if (type.IsNested && type.DeclaringType != null)
+            return type.DeclaringType.Name + "." + type.Name + "." + method.Name;
+        return type.Name + "." + method.Name;
     }
 
     private static bool WeaveTimingProbe(ModuleDefinition module, MethodDefinition method, int probeId)
