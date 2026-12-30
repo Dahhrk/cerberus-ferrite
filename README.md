@@ -9,8 +9,12 @@ into game methods as they load, and answers the questions operators actually
 ask over HTTP, in JSON and Prometheus formats.
 
 **Status: proof of concept.** The core bet is validated end to end against
-live Ferrite servers, including coexistence with Carbon. The probe set is
-deliberately small and the configuration surface does not exist yet.
+live Ferrite servers on Windows and Linux, including coexistence with
+Carbon and a full Pterodactyl panel deployment (see
+[docs/pterodactyl.md](docs/pterodactyl.md) - panel argument mangling will
+break a Ferrite boot in ways that look like engine bugs; read it before
+deploying). The probe set is deliberately small. Configuration is two
+environment variables, `CERBERUS_PORT` and `CERBERUS_BIND`.
 
 ## What it measures today
 

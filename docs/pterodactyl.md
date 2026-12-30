@@ -1,0 +1,212 @@
+# Pterodactyl deployment notes
+
+Everything on this page was learned by deploying into a live panel and
+hitting the walls ourselves. Validated end-to-end on a
+`ghcr.io/pterodactyl/games:rust` container: full worldgen, 36 probes
+live, metrics serving, warm-cache reboot. If a step looks odd, the
+reason is documented beside it.
+
+## The argument mangling problem (read this first)
+
+The single biggest Ferrite-on-Pterodactyl breakage we found is not
+Cerberus, not Ferrite, and not the egg logic: it is how the startup
+command reaches the server process.
+
+Observed on a production panel: wings splits the rendered startup line
+on spaces without honoring quotes, and passes quote characters through
+literally. Every value containing a space arrives as multiple tokens,
+and every quoted value arrives with literal quote characters embedded:
+
+```
++server.level "Procedural Map"   becomes argv:  +server.level  "Procedural  Map"
++server.worldsize "1000"         becomes argv:  +server.worldsize  "1000"
+```
+
+Consequences visible in the server's own console:
+
+```
+server.level: "Procedural\""     <- trailing literal quote, invalid scene
+server.worldsize: "0"            <- quoted number fails to parse, falls back to 0
+server.seed: "0"
+```
+
+With worldsize 0 and a garbage level name Ferrite cannot load a world,
+falls back to the internal `EmptyLastScene`, and boot dies minutes later
+in a cascade of NullReferenceExceptions (`NetworkVisibilityGrid.PositionToLayer`,
+`DeepSeaManager.ServerInit`) that look like engine bugs but are not. If
+you see `emptylastscene` in your save filenames, this is what happened.
+
+Why don't Unity Rust servers hit this? Unity's own command line parsing
+is more tolerant of embedded quotes, so the same panel behavior never
+surfaced. Ferrite's parser is stricter.
+
+### The fix: repair argv in the wrapper
+
+Because the wrapper script (see below) receives the arguments before the
+server does, it can repair them: rejoin fragmented values onto their
+keys and strip literal quote characters. This is the exact wrapper
+validated in production:
+
+```sh
+#!/bin/sh
+cd /home/container
+mkdir -p preload
+if [ ! -s preload/Cerberus.Ferrite.Preloader.dll ]; then
+  curl -sL -o preload/Cerberus.Ferrite.Preloader.dll \
+    "https://github.com/Dahhrk/cerberus-ferrite/releases/download/v0.1.0-alpha/Cerberus.Ferrite.Preloader.dll"
+fi
+export CERBERUS_BIND=0.0.0.0
+export CERBERUS_PORT=25006   # use your allocated port
+
+# repair argv: wings splits on spaces ignoring quotes and leaves
+# literal quote characters in tokens. Rejoin value fragments onto
+# their keys and strip the quotes.
+repaired=""
+cur_key=""
+cur_val=""
+have=0
+flush() {
+  v=$(printf '%s' "$cur_val" | sed 's/"//g')
+  repaired="$repaired '$cur_key'"
+  [ -n "$v" ] && repaired="$repaired '$v'"
+}
+for a in "$@"; do
+  case "$a" in
+    +*|-*)
+      [ $have -eq 1 ] && flush
+      cur_key=$(printf '%s' "$a" | sed 's/"//g')
+      cur_val=""
+      have=1
+      ;;
+    *)
+      c=$(printf '%s' "$a" | sed 's/"//g')
+      if [ -z "$cur_val" ]; then cur_val="$c"; else cur_val="$cur_val $c"; fi
+      ;;
+  esac
+done
+[ $have -eq 1 ] && flush
+eval "set -- $repaired"
+
+SERVER_PID=""
+forward_stop() {
+  [ -n "$SERVER_PID" ] && kill -TERM "$SERVER_PID" 2>/dev/null
+}
+trap forward_stop TERM INT
+
+./RustDedicated.real "$@" &
+SERVER_PID=$!
+wait $SERVER_PID
+exit $?
+```
+
+Verification is one grep away once booted: the console prints
+`server.level: "Procedural Map"` when the repair works, versus
+`server.level: "Procedural\""` when it does not.
+
+## The wrapper script pattern
+
+Panels commonly do not expose startup command editing, and some front
+proxies even swallow API PATCH requests. Everything here uses only file
+operations, which every panel exposes: rename, write text, chmod.
+
+1. Rename `RustDedicated` to `RustDedicated.real`.
+2. Write the wrapper as a new text file named `RustDedicated`, chmod 755.
+3. Be careful that steamcmd validation overwrites `RustDedicated` during
+   a branch update. Do the branch update in a separate one-shot boot
+   first, then install the wrapper, so the wrapper never runs while
+   steamcmd rewrites the file it was read from.
+4. The stop signal: wings stops the container's shell, not the server.
+   Without the `trap`/`kill` forwarding in the wrapper above, the server
+   process ignores panel stop requests and wings hangs in "stopping"
+   until it escalates to SIGKILL.
+
+## Runtime requirement: none
+
+The Ferrite depot ships its own .NET runtime. `bin/linux-x64/` contains
+the runtime, the native libraries and Steam's libraries beside the
+managed assemblies; the stock `games:rust` image needs no modification.
+The `RustDedicated` file at the server root is a 1307-byte shell script
+that execs the real binary. `FERRITE_RUNTIME` overrides the runtime
+folder if ever needed.
+
+## The Ferrite branch problem
+
+Stock Rust eggs install the release branch, which is the Unity server.
+Ferrite lives on the `new-engine` steamcmd beta branch:
+
+```
++app_update 258550 -beta new-engine validate
+```
+
+Stock eggs have no branch variable. The install script does expand
+`${EXTRA_FLAGS}` between the app id and `validate`, which is exactly
+where `-beta new-engine` needs to sit, but no stock egg defines it.
+Options:
+
+- Edit the egg install script (admin) if the egg is yours alone.
+- Run the update through a one-shot wrapper boot as described above.
+
+## Getting the DLL onto the server
+
+Three paths, in order of reliability observed:
+
+1. **SFTP.** The standard operator path for binary files and the one
+   that bypasses all HTTP-layer weirdness. Use the panel's per-server
+   SFTP credentials.
+2. **curl inside the container.** The wrapper above downloads the DLL
+   on first boot. Container egress handles GitHub's release asset
+   redirect chains fine.
+3. **Pull from URL in the file manager.** Works with direct-serve URLs
+   (raw.githubusercontent.com) but was observed to silently fail against
+   GitHub release asset URLs, whose redirect chain wings does not follow.
+4. **Panel file manager upload.** Binary writes were observed failing
+   through at least one panel's front proxy while text writes of the
+   same size succeeded. If your binary upload produces a corrupt or
+   missing file, this is why.
+
+## Port allocation
+
+Panels only publish ports that are allocated to the server. The metrics
+endpoint is unreachable from outside the container no matter what it
+binds unless an allocation exists for it.
+
+- Allocate one extra port beyond game/rcon/query/app.
+- Set `CERBERUS_PORT` to the allocated port number. Pterodactyl maps
+  ports 1:1, so the internal port must equal the external one.
+- Set `CERBERUS_BIND=0.0.0.0` so scrapes arriving through the node are
+  accepted. The loopback default is correct for bare metal but wrong
+  inside a container whose traffic arrives through the docker bridge.
+
+The endpoint is unauthenticated. Scraping is safest done from inside
+the same network as the node; exposing it to the public internet is
+not recommended.
+
+## Panel state display tracks boot success
+
+Wings decides a server has finished starting by matching output lines
+configured in the egg. Despite those patterns being written for Unity
+output, a healthy Ferrite boot was observed reaching "running" state
+correctly. Note the corollary though: a boot that dies in the
+EmptyLastScene cascade keeps the process alive forever without ever
+completing startup, so the panel sits at "starting" indefinitely and
+the server looks merely slow rather than dead. If your server never
+leaves "starting", read the console log before assuming slow worldgen.
+
+## Validated numbers from the reference deployment
+
+linux-x64, Ryzen 7 9800X3D node, worldsize 1000 / seed 1:
+
+| measurement | value |
+|---|---|
+| cold boot (fresh patch) | 22.2s |
+| warm boot (patch cache hit) | 10.5s |
+| entities after worldgen | ~875-896 across 104 types |
+| `ServerMgr.Update` cost | ~180-210us avg, ~220 frames/sec |
+| `BaseEntity.Spawn` cost | ~148us avg over 2,234 spawns |
+| working set at idle | ~1.5GB |
+
+Cross-check against Windows (Ryzen 9 5950X, same worldsize/seed):
+worldgen produces a near-identical entity population (~914 entities,
+same type distribution), frame cost ~290us. The pipeline, the weave,
+the patch cache and the reflection layer behave identically on both
+platforms.
