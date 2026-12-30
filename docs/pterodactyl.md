@@ -181,6 +181,19 @@ The endpoint is unauthenticated. Scraping is safest done from inside
 the same network as the node; exposing it to the public internet is
 not recommended.
 
+## Reaching the server when the panel is behind Cloudflare
+
+Panel and console hostnames are commonly Cloudflare-proxied, and
+Cloudflare cannot carry game or scrape traffic. The node itself must
+be reachable directly. Observed on the reference deployment: the
+panel domain resolved to Cloudflare while `wings.<domain>` held a
+direct A record with the node's public IP, and every allocated port
+answered there. Check for a similar direct record, or ask whoever
+owns the node what address players use in connect strings. Validate
+with a TCP probe against the rcon port before assuming the metrics
+port is broken; if rcon answers and metrics does not, the missing
+piece is the port allocation, not the network.
+
 ## Panel state display tracks boot success
 
 Wings decides a server has finished starting by matching output lines
