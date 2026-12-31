@@ -1,0 +1,29 @@
+# cerberus-ferrite probe targets.
+#
+# Drop this file in the server root (or preload/) and the agent weaves
+# what it says instead of the built-in defaults - this file IS the
+# built-in default set, so copying it unchanged is a no-op. Edit it to
+# add coverage or trim overhead.
+#
+# Format, one rule per line:
+#   TypeName:MethodName   weaves that method, plus its coroutine state
+#                         machine automatically if it is a coroutine
+#   TypeName:*            weaves every method of the type
+#
+# The file's hash joins the patch cache key, so editing it forces a
+# repatch on next boot - no manual cache clearing needed.
+
+ServerMgr:*
+Bootstrap:Init_Tier0
+Bootstrap:StartServer
+SaveRestore:Save
+SaveRestore:Load
+SaveRestore:SaveToStream
+SaveRestore:DoAutomatedSave
+SaveRestore:ProcessStreamRequests
+SaveRestore:SaveRegularly
+SaveRestore:WarmUpEntityCaches
+BaseEntity:Spawn
+BaseEntity:DoServerDestroy
+BaseEntity:ServerInit
+BaseEntity:SpawnAsMapEntity

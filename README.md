@@ -169,6 +169,9 @@ server.
 - `src/Cerberus.Ferrite.Preloader` - the agent itself
 - `tools/WeaveValidator` - offline IL/JIT validation for patched assemblies
 - `tools/ProbeBench` - probe overhead microbenchmark
+- `tools/BuildDiff` - diff two engine builds, validate probe targets survive an update
+- `grafana` - importable dashboard and Prometheus alert rules
+- `pterodactyl` - importable panel egg for the new-engine branch
 
 ## License
 

@@ -2,8 +2,8 @@
 
 Everything on this page was learned by deploying into a live panel and
 hitting the walls ourselves. Validated end-to-end on a
-`ghcr.io/pterodactyl/games:rust` container: full worldgen, 36 probes
-live, metrics serving, warm-cache reboot. If a step looks odd, the
+`ghcr.io/pterodactyl/games:rust` container: full worldgen, all probes
+live and counting, metrics serving externally, warm-cache reboot. If a step looks odd, the
 reason is documented beside it.
 
 ## The fast path: import the egg
@@ -125,10 +125,23 @@ forward_stop() {
 }
 trap forward_stop TERM INT
 
-./RustDedicated.real "$@" &
+# console capture with rotation. engine output flows through a fifo
+# into tee, which copies it to console.log while stdout still reaches
+# the panel console. the previous boot's log survives as
+# console-prev.log, so a crash loop leaves evidence instead of erasing
+# it on every restart. never use plain tee without rotation here:
+# truncating the log at boot is exactly how restart causes become
+# undiagnosable.
+[ -f console.log ] && mv -f console.log console-prev.log
+rm -f .consolepipe
+mkfifo .consolepipe
+tee console.log < .consolepipe &
+./RustDedicated.real "$@" > .consolepipe 2>&1 &
 SERVER_PID=$!
 wait $SERVER_PID
-exit $?
+rc=$?
+rm -f .consolepipe
+exit $rc
 ```
 
 Verification is one grep away once booted: the console prints
