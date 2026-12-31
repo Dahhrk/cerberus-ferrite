@@ -6,6 +6,32 @@ hitting the walls ourselves. Validated end-to-end on a
 live, metrics serving, warm-cache reboot. If a step looks odd, the
 reason is documented beside it.
 
+## The fast path: import the egg
+
+`pterodactyl/egg-rust-ferrite.json` in this repo packages everything
+below into a panel egg. Import it in the admin area (Nests -> Import
+Egg), then create servers from it. It installs the `new-engine` steam
+branch, ships the argument-repair wrapper as the startup entrypoint,
+reuses the `Server startup complete` line Ferrite does print for state
+detection, and carries an optional observability toggle: set
+`Cerberus observability` to `true`, allocate one extra port, put it in
+`Cerberus Port`, and the agent downloads itself on boot. No file
+uploads, no wrapper surgery, none of the traps below apply to you.
+
+Validation provenance, honestly stated: the wrapper logic inside the
+egg is the exact logic proven live on a production panel (full boot,
+worldgen, metrics), the export format is verified key-for-key against
+real PTDL_v2 exports, and the argument repair is unit-tested against
+the mangled input wings actually produces. The import mechanics
+themselves are untested - the panel we validate on runs a fork with
+egg creation locked out. If the egg misbehaves on your panel, that is
+a bug report we want.
+
+The rest of this page is for panels where you cannot install eggs
+(locked-down admin forks exist - ours is one), for stock-egg servers
+you cannot migrate, and for anyone who wants to know why the egg is
+shaped the way it is.
+
 ## The argument mangling problem (read this first)
 
 The single biggest Ferrite-on-Pterodactyl breakage we found is not

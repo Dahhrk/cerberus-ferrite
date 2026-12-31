@@ -1,0 +1,212 @@
+{
+  "_comment": "Rust Ferrite (new-engine branch) egg with argument-mangling repair. Import via admin panel egg import. Validated against a wings build that splits startup arguments on spaces without honoring quotes.",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-12-31T02:24:02+00:00",
+  "features": null,
+  "name": "Rust Ferrite",
+  "author": "cerberus-ferrite",
+  "description": "Rust on the new Ferrite engine (new-engine steamcmd branch). Includes the argument repair wrapper required because wings mangles quoted startup values, which otherwise silently zeroes worldsize/seed and crashes boot with fake engine errors. Optional cerberus-ferrite observability agent bootstrap. Details: https://github.com/Dahhrk/cerberus-ferrite/blob/master/docs/pterodactyl.md",
+  "docker_images": {
+    "ghcr.io/pterodactyl/games:rust": "ghcr.io/pterodactyl/games:rust"
+  },
+  "file_denylist": [],
+  "startup": "./startferrite.sh -batchmode +server.port {{SERVER_PORT}} +server.queryport {{QUERY_PORT}} +server.identity \"rust\" +rcon.port {{RCON_PORT}} +rcon.web true +server.hostname \\\"{{HOSTNAME}}\\\" +server.level \\\"{{LEVEL}}\\\" +server.description \\\"{{DESCRIPTION}}\\\" +server.url \\\"{{SERVER_URL}}\\\" +server.headerimage \\\"{{SERVER_IMG}}\\\" +server.logoimage \\\"{{SERVER_LOGO}}\\\" +server.maxplayers {{MAX_PLAYERS}} +rcon.password \\\"{{RCON_PASS}}\\\" +server.saveinterval {{SAVEINTERVAL}} +app.port {{APP_PORT}} $( [ -z ${MAP_URL} ] && printf %s \"+server.worldsize \\\"{{WORLD_SIZE}}\\\" +server.seed \\\"{{WORLD_SEED}}\\\"\" || printf %s \"+server.levelurl {{MAP_URL}}\" ) {{ADDITIONAL_ARGS}}",
+  "config": {
+    "files": "{}",
+    "startup": "{\"done\": \"Server startup complete\"}",
+    "logs": "{}",
+    "stop": "quit"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\n# Ferrite (new-engine) Rust server install\nmkdir -p /mnt/server\ncd /mnt/server\n\ncurl -sSL -o steamcmd.tar.gz https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz\ntar -xzf steamcmd.tar.gz\nrm steamcmd.tar.gz\n\n./steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 258550 -beta new-engine validate +quit\n\ncat > /mnt/server/startferrite.sh <<'WRAPPER_EOF'\n#!/bin/sh\n# startferrite.sh - written by the egg install script.\n# Repairs the argument mangling wings applies to the startup line\n# (splits on spaces ignoring quotes, leaves literal quote characters)\n# and optionally bootstraps the cerberus-ferrite observability agent.\ncd /home/container\n\nrepaired=\"\"\ncur_key=\"\"\ncur_val=\"\"\nhave=0\nflush() {\n  v=$(printf '%s' \"$cur_val\" | sed 's/\"//g')\n  repaired=\"$repaired '$cur_key'\"\n  [ -n \"$v\" ] && repaired=\"$repaired '$v'\"\n}\nfor a in \"$@\"; do\n  case \"$a\" in\n    +*|-*)\n      [ $have -eq 1 ] && flush\n      cur_key=$(printf '%s' \"$a\" | sed 's/\"//g')\n      cur_val=\"\"\n      have=1\n      ;;\n    *)\n      c=$(printf '%s' \"$a\" | sed 's/\"//g')\n      if [ -z \"$cur_val\" ]; then cur_val=\"$c\"; else cur_val=\"$cur_val $c\"; fi\n      ;;\n  esac\ndone\n[ $have -eq 1 ] && flush\neval \"set -- $repaired\"\n\nif [ \"$CERBERUS_ENABLED\" = \"true\" ]; then\n  mkdir -p preload\n  dll_ok() {\n    [ -s preload/Cerberus.Ferrite.Preloader.dll ] && \\\n    [ \"$(head -c 2 preload/Cerberus.Ferrite.Preloader.dll 2>/dev/null)\" = \"MZ\" ]\n  }\n  if ! dll_ok; then\n    echo \"[startferrite] downloading cerberus preloader\"\n    rm -f preload/Cerberus.Ferrite.Preloader.dll\n    curl -sL -o preload/Cerberus.Ferrite.Preloader.dll \\\n      \"https://github.com/Dahhrk/cerberus-ferrite/releases/latest/download/Cerberus.Ferrite.Preloader.dll\"\n    dll_ok || echo \"[startferrite] WARNING: cerberus download invalid, agent will not load\"\n  fi\n  export CERBERUS_BIND=0.0.0.0\nfi\n\nSERVER_PID=\"\"\nforward_stop() {\n  [ -n \"$SERVER_PID\" ] && kill -TERM \"$SERVER_PID\" 2>/dev/null\n}\ntrap forward_stop TERM INT\n\n./RustDedicated \"$@\" &\nSERVER_PID=$!\nwait $SERVER_PID\nexit $?\n\nWRAPPER_EOF\nchmod 755 /mnt/server/startferrite.sh\n",
+      "container": "ghcr.io/pterodactyl/installers:debian",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "Server Name",
+      "description": "The name of your server in the public server list.",
+      "env_variable": "HOSTNAME",
+      "default_value": "A Ferrite Server",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|max:60",
+      "field_type": "text"
+    },
+    {
+      "name": "Level",
+      "description": "The world type to use. Procedural Map for generated maps.",
+      "env_variable": "LEVEL",
+      "default_value": "Procedural Map",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|max:30",
+      "field_type": "text"
+    },
+    {
+      "name": "Description",
+      "description": "The description under your server title.",
+      "env_variable": "DESCRIPTION",
+      "default_value": "Powered by Ferrite",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string",
+      "field_type": "text"
+    },
+    {
+      "name": "URL",
+      "description": "The URL for your server.",
+      "env_variable": "SERVER_URL",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Header Image",
+      "description": "Header image URL.",
+      "env_variable": "SERVER_IMG",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Logo Image",
+      "description": "Logo image URL.",
+      "env_variable": "SERVER_LOGO",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Max Players",
+      "description": "Maximum player count.",
+      "env_variable": "MAX_PLAYERS",
+      "default_value": "100",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|numeric|min:1|max:500",
+      "field_type": "text"
+    },
+    {
+      "name": "RCON Password",
+      "description": "RCON password. Change this.",
+      "env_variable": "RCON_PASS",
+      "default_value": "changeme",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|max:60",
+      "field_type": "text"
+    },
+    {
+      "name": "Save Interval",
+      "description": "Seconds between automated saves.",
+      "env_variable": "SAVEINTERVAL",
+      "default_value": "300",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|numeric",
+      "field_type": "text"
+    },
+    {
+      "name": "World Size",
+      "description": "Procedural world size. 1000-6000.",
+      "env_variable": "WORLD_SIZE",
+      "default_value": "3500",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|numeric|min:1000|max:6000",
+      "field_type": "text"
+    },
+    {
+      "name": "World Seed",
+      "description": "Procedural world seed.",
+      "env_variable": "WORLD_SEED",
+      "default_value": "1337",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|numeric",
+      "field_type": "text"
+    },
+    {
+      "name": "Map URL",
+      "description": "Custom map download URL. Overrides worldsize/seed when set.",
+      "env_variable": "MAP_URL",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Additional Args",
+      "description": "Extra command line arguments appended verbatim.",
+      "env_variable": "ADDITIONAL_ARGS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Query Port",
+      "description": "Steam query port. Allocate it to the server.",
+      "env_variable": "QUERY_PORT",
+      "default_value": "28015",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|numeric",
+      "field_type": "text"
+    },
+    {
+      "name": "RCON Port",
+      "description": "RCON websocket port. Allocate it to the server.",
+      "env_variable": "RCON_PORT",
+      "default_value": "28016",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|numeric",
+      "field_type": "text"
+    },
+    {
+      "name": "App Port",
+      "description": "App port. Allocate it to the server.",
+      "env_variable": "APP_PORT",
+      "default_value": "28017",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|numeric",
+      "field_type": "text"
+    },
+    {
+      "name": "Cerberus observability",
+      "description": "Download and enable the cerberus-ferrite metrics agent on boot. Requires the Cerberus Port below to be allocated to this server.",
+      "env_variable": "CERBERUS_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|in:true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Cerberus Port",
+      "description": "Port the metrics endpoint listens on. Allocate it to the server. Ignored unless observability is enabled.",
+      "env_variable": "CERBERUS_PORT",
+      "default_value": "28018",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|numeric",
+      "field_type": "text"
+    }
+  ]
+}
