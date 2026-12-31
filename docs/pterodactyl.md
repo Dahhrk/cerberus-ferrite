@@ -136,7 +136,7 @@ trap forward_stop TERM INT
 rm -f .consolepipe
 mkfifo .consolepipe
 tee console.log < .consolepipe &
-./RustDedicated.real "$@" > .consolepipe 2>&1 &
+./RustDedicated "$@" > .consolepipe 2>&1 &   # .real suffix instead if using the rename fallback
 SERVER_PID=$!
 wait $SERVER_PID
 rc=$?
@@ -148,22 +148,45 @@ Verification is one grep away once booted: the console prints
 `server.level: "Procedural Map"` when the repair works, versus
 `server.level: "Procedural\""` when it does not.
 
-## The wrapper script pattern
+## Installing the wrapper: two patterns, one correct one
 
-Panels commonly do not expose startup command editing, and some front
-proxies even swallow API PATCH requests. Everything here uses only file
-operations, which every panel exposes: rename, write text, chmod.
+The preferred pattern needs startup command editing, which is usually
+possible even when it looks broken. If PATCH requests to the panel API
+return Cloudflare error 1010 pages, that is not the panel rejecting the
+call: Cloudflare fingerprint-blocks default HTTP agents on write
+methods. Send the identical request with a browser user agent and it
+passes - this took us a day to learn, so test it before assuming your
+panel is locked down.
 
-1. Rename `RustDedicated` to `RustDedicated.real`.
-2. Write the wrapper as a new text file named `RustDedicated`, chmod 755.
-3. Be careful that steamcmd validation overwrites `RustDedicated` during
-   a branch update. Do the branch update in a separate one-shot boot
-   first, then install the wrapper, so the wrapper never runs while
-   steamcmd rewrites the file it was read from.
-4. The stop signal: wings stops the container's shell, not the server.
-   Without the `trap`/`kill` forwarding in the wrapper above, the server
-   process ignores panel stop requests and wings hangs in "stopping"
-   until it escalates to SIGKILL.
+**Preferred: the wrapper as its own file.** Write the wrapper as
+`startferrite.sh` (chmod 755) and edit the startup command to invoke it
+in place of `./RustDedicated`. This survives everything: steamcmd
+validate only restores files in the depot manifest, and the wrapper is
+not one. Validate can run in the boot chain every boot without ever
+touching it. The pristine `RustDedicated` script stays exactly as
+Facepunch ships it, which matters because it does useful work - picking
+the runtime folder, setting the library path - and simply execs the real
+binary with argv and signals intact.
+
+**Fallback: replacing RustDedicated.** When startup editing is truly
+impossible, rename `RustDedicated` to `RustDedicated.real`, write the
+wrapper as the new `RustDedicated`, and point the last line at
+`RustDedicated.real`. Warning, proven live: this pattern is
+incompatible with steamcmd validate in the startup chain. Validate
+restores depot files every boot - the script's own header comments
+admit "Steam updates replace this file" - so the wrapper is silently
+replaced with the pristine script mid-restart and argv mangling
+returns. There is no clean fix in that panel shape; use the egg or get
+the startup command edited instead.
+
+**The stop signal.** Wings stops the container's shell, not the server.
+Without the `trap`/`kill` forwarding in the wrapper, the server process
+ignores panel stop requests and wings hangs in "stopping" until it
+escalates to SIGKILL. A subtler version of the same trap: if the server
+is launched inside a shell pipeline (`./server | tee log`), `$!` is the
+pid of tee, not the server - the trap kills tee and the server lives
+on. That is why the capture uses a fifo: the server stays a direct
+child and its pid is the real one.
 
 ## Runtime requirement: none
 
