@@ -19,65 +19,70 @@ public sealed class AgentPreloader : IPreloader
             context.Log("game starting");
         };
         context.BeforeSceneLoad += () => context.Log("before scene load");
-        context.PatchAssembly("Assembly-CSharp", PatchGameAssembly, "cerberus-probes-v5");
+        ProbeConfig.Load();
+        var cacheKey = "cerberus-probes-v6";
+        var configBytes = ProbeConfig.RawBytes;
+        if (configBytes != null)
+        {
+            var hash = System.Security.Cryptography.SHA256.HashData(configBytes);
+            cacheKey += "-" + Convert.ToHexString(hash)[..12].ToLowerInvariant();
+        }
+        context.PatchAssembly("Assembly-CSharp", PatchGameAssembly, cacheKey);
         MetricsServer.Start(context);
     }
 
     private static void PatchGameAssembly(AssemblyDefinition assembly)
     {
+        var rules = ProbeConfig.Load();
         var woven = 0;
-        foreach (var type in assembly.MainModule.Types.SelectMany(AllTypes))
+        foreach (var type in assembly.MainModule.Types)
         {
-            if (!IsTargetType(type))
+            if (!rules.TryGetValue(type.Name, out var rule))
                 continue;
             foreach (var method in type.Methods)
             {
                 if (!method.HasBody || method.IsConstructor)
                     continue;
-                if (!IsTargetMethod(type, method))
+                if (!rule.Matches(method.Name))
                     continue;
-
-                var probeName = ProbeName(type, method);
-                var id = Probes.Register(probeName);
-                if (WeaveTimingProbe(assembly.MainModule, method, id, probeName))
+                woven += WeaveOne(assembly, type, method);
+            }
+            foreach (var nested in type.NestedTypes)
+            {
+                var owner = StateMachineOwner(nested.Name);
+                if (owner == null || !rule.Matches(owner))
+                    continue;
+                foreach (var method in nested.Methods)
                 {
-                    woven++;
-                    AgentState.Context?.Log("woven timing probe into " + probeName);
+                    if (method.Name != "MoveNext" || !method.HasBody)
+                        continue;
+                    woven += WeaveOne(assembly, nested, method);
                 }
             }
         }
         AgentState.Context?.Log("patch complete: " + woven + " timing probes woven");
     }
 
-    private static IEnumerable<TypeDefinition> AllTypes(TypeDefinition type)
+    private static int WeaveOne(AssemblyDefinition assembly, TypeDefinition type, MethodDefinition method)
     {
-        yield return type;
-        foreach (var nested in type.NestedTypes)
+        var probeName = ProbeName(type, method);
+        var id = Probes.Register(probeName);
+        if (WeaveTimingProbe(assembly.MainModule, method, id, probeName))
         {
-            foreach (var t in AllTypes(nested))
-                yield return t;
+            AgentState.Context?.Log("woven timing probe into " + probeName);
+            return 1;
         }
+        return 0;
     }
 
-    private static bool IsTargetType(TypeDefinition type)
+    private static string? StateMachineOwner(string nestedName)
     {
-        if (type.Name is "ServerMgr" or "Bootstrap" or "SaveRestore" or "BaseEntity")
-            return true;
-        return type.IsNested && type.DeclaringType?.Name == "SaveRestore";
-    }
-
-    private static bool IsTargetMethod(TypeDefinition type, MethodDefinition method)
-    {
-        if (type.IsNested && type.DeclaringType?.Name == "SaveRestore")
-            return method.Name == "MoveNext";
-        return type.Name switch
-        {
-            "ServerMgr" => true,
-            "Bootstrap" => method.Name is "Init_Tier0" or "StartServer",
-            "SaveRestore" => method.Name is "Save" or "Load" or "SaveToStream",
-            "BaseEntity" => method.Name is "Spawn" or "DoServerDestroy" or "ServerInit" or "SpawnAsMapEntity",
-            _ => false,
-        };
+        if (!nestedName.StartsWith('<'))
+            return null;
+        var close = nestedName.IndexOf('>');
+        if (close <= 1 || !nestedName.Contains("d__"))
+            return null;
+        return nestedName[1..close];
     }
 
     private static string ProbeName(TypeDefinition type, MethodDefinition method)

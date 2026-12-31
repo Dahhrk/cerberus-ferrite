@@ -12,16 +12,30 @@ public static class Probes
 
     private static readonly long[] BucketBoundsTicks = new long[BucketBoundsSeconds.Length];
 
+    private const int SpikeCapacity = 256;
+
     private static readonly string?[] Names = new string?[MaxProbes];
     private static readonly long[] Counts = new long[MaxProbes];
     private static readonly long[] Ticks = new long[MaxProbes];
     private static readonly long[] Histograms = new long[MaxProbes * BucketCount];
     private static int _nextId = -1;
 
+    private static readonly int[] SpikeIds = new int[SpikeCapacity];
+    private static readonly long[] SpikeElapsed = new long[SpikeCapacity];
+    private static readonly long[] SpikeUtcTicks = new long[SpikeCapacity];
+    private static long _spikeWrites;
+    private static long _spikeTotal;
+    private static readonly long SpikeThresholdTicks;
+
     static Probes()
     {
         for (var i = 0; i < BucketBoundsSeconds.Length; i++)
             BucketBoundsTicks[i] = (long)(BucketBoundsSeconds[i] * Stopwatch.Frequency);
+        var thresholdMs = 50.0;
+        var env = Environment.GetEnvironmentVariable("CERBERUS_SPIKE_MS");
+        if (!string.IsNullOrEmpty(env) && double.TryParse(env, out var parsed) && parsed > 0)
+            thresholdMs = parsed;
+        SpikeThresholdTicks = (long)(thresholdMs / 1000.0 * Stopwatch.Frequency);
     }
 
     public static double BucketUpperBoundSeconds(int index)
@@ -66,6 +80,35 @@ public static class Probes
             }
         }
         Interlocked.Increment(ref Histograms[id * BucketCount + bucket]);
+
+        if (elapsed >= SpikeThresholdTicks)
+        {
+            var slot = (int)(Interlocked.Increment(ref _spikeWrites) - 1) & (SpikeCapacity - 1);
+            SpikeIds[slot] = id;
+            SpikeElapsed[slot] = elapsed;
+            SpikeUtcTicks[slot] = DateTime.UtcNow.Ticks;
+            Interlocked.Increment(ref _spikeTotal);
+        }
+    }
+
+    public static long SpikeTotal => Interlocked.Read(ref _spikeTotal);
+
+    public static IEnumerable<(string Name, double DurationMs, DateTime AtUtc)> RecentSpikes(int max = 50)
+    {
+        var writes = Interlocked.Read(ref _spikeWrites);
+        var available = (int)Math.Min(writes, SpikeCapacity);
+        var results = new List<(string, double, DateTime)>();
+        for (var i = 1; i <= available && results.Count < max; i++)
+        {
+            var slot = (int)((writes - i) & (SpikeCapacity - 1));
+            var id = SpikeIds[slot];
+            if ((uint)id >= MaxProbes || Names[id] is not { } name)
+                continue;
+            var elapsed = SpikeElapsed[slot];
+            var utc = SpikeUtcTicks[slot];
+            results.Add((name, elapsed / (double)Stopwatch.Frequency * 1000, new DateTime(utc, DateTimeKind.Utc)));
+        }
+        return results;
     }
 
     public static IEnumerable<(int Id, string Name, long Count, long TotalTicks)> All()

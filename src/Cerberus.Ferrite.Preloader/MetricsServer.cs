@@ -107,6 +107,12 @@ internal static class MetricsServer
                 total_ms = Math.Round(g.Sum(p => p.TotalTicks) / (double)Stopwatch.Frequency * 1000, 3),
                 avg_us = g.Sum(p => p.Count) > 0 ? Math.Round(g.Sum(p => p.TotalTicks) / (double)Stopwatch.Frequency * 1_000_000 / g.Sum(p => p.Count), 2) : 0,
             }),
+            spikes = Probes.RecentSpikes().Select(s => new
+            {
+                method = s.Name,
+                duration_ms = Math.Round(s.DurationMs, 2),
+                at_utc = s.AtUtc.ToString("o"),
+            }),
         };
         return JsonSerializer.Serialize(metrics, JsonOpts);
     }
@@ -181,6 +187,7 @@ internal static class MetricsServer
             }
         }
 
+        AppendMetric(sb, "cerberus_spike_events_total", "counter", "Probed calls exceeding the spike threshold (CERBERUS_SPIKE_MS, default 50ms).", Probes.SpikeTotal);
         AppendMetric(sb, "cerberus_uptime_seconds", "gauge", "Process uptime.", (DateTime.UtcNow - AgentState.StartedUtc).TotalSeconds);
         AppendMetric(sb, "cerberus_memory_private_bytes", "gauge", "Process private memory.", proc.PrivateMemorySize64);
         AppendMetric(sb, "cerberus_memory_working_set_bytes", "gauge", "Process working set.", proc.WorkingSet64);
