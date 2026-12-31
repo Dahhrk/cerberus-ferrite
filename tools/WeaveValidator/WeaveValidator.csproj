@@ -2,13 +2,13 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <FerriteBin Condition="'$(FerriteBin)' == ''">C:ust-ferritebin</FerriteBin>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <FerriteBin Condition="'$(FerriteBin)' == ''">C:\rust-ferrite\bin</FerriteBin>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="Mono.Cecil">
-      <HintPath>C:\rust-ferrite\bin\Mono.Cecil.dll</HintPath>
+      <HintPath>$(FerriteBin)\Mono.Cecil.dll</HintPath>
     </Reference>
   </ItemGroup>
 </Project>
