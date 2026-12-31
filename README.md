@@ -107,8 +107,12 @@ manager, no shell needed.
 Once running, the agent listens on `127.0.0.1:28099`:
 
 - `/metrics` - Prometheus text exposition format, scrape-ready
-- `/json` - the same data as one JSON document
+- `/json` - the same data as one JSON document, including the spike log
 - `/probes` - per-method probe detail as JSON
+
+A ready Grafana dashboard (`grafana/dashboard.json`) and Prometheus
+alert rules (`grafana/prometheus-alerts.yaml`) ship in the repo. See
+[docs/monitoring.md](docs/monitoring.md) for the ten-minute setup.
 
 ## Building
 

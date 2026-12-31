@@ -1,0 +1,84 @@
+# Prometheus scrape config and alert rules for cerberus-ferrite.
+#
+# 1. Add the scrape target to prometheus.yml:
+#
+#    scrape_configs:
+#      - job_name: cerberus-ferrite
+#        scrape_interval: 15s
+#        static_configs:
+#          - targets: ['your-server:25006']   # CERBERUS_BIND/CERBERUS_PORT
+#
+# 2. Reference this file in rule_files.
+#
+# Heads up on coroutine label values: compiler-generated state machine
+# names contain a build-dependent suffix (SaveRestore.<Save>d__30 and
+# friends), and the number can shift between engine builds. The regexes
+# below match any suffix. If a rule goes quiet after an engine update,
+# run tools/BuildDiff against the new Assembly-CSharp to see what moved.
+
+groups:
+  - name: cerberus-ferrite
+    rules:
+
+      - alert: RustFrameTimeHigh
+        expr: histogram_quantile(0.99, sum by (le) (rate(cerberus_probe_duration_seconds_bucket{method="ServerMgr.Update"}[5m]))) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Frame time p99 above 50ms for 10 minutes"
+          description: "The worst frames are taking over 50ms of main-thread time. Players feel this as hitching. Check the entity panels and recent spike events in /json for suspects."
+
+      - alert: RustFrameRateLow
+        expr: rate(cerberus_probe_calls_total{method="ServerMgr.Update"}[5m]) < 100
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Frame rate below 100fps for 15 minutes"
+          description: "The engine targets 256fps and healthy servers sit above 200. Sustained low frame rate means a saturated main thread - entity count, heavy plugins, or save stalls."
+
+      - alert: RustSaveStall
+        expr: histogram_quantile(0.99, sum by (le) (rate(cerberus_probe_duration_seconds_bucket{method=~"SaveRestore\\.<Save>d__.*"}[15m]))) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Automated save steps exceeding 500ms"
+          description: "Individual main-thread chunks of the automated save are taking over half a second. This is the classic Rust save stall, measured. Scale of the stall tracks entity count and disk speed."
+
+      - alert: RustSpikeBurst
+        expr: rate(cerberus_spike_events_total[5m]) * 60 > 5
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: "More than 5 spike events per minute"
+          description: "Probed methods are exceeding the spike threshold (default 50ms) repeatedly. Fetch /json from the cerberus endpoint for the exact methods, durations and timestamps."
+
+      - alert: CerberusAgentSilent
+        expr: absent(cerberus_probe_calls_total)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No cerberus metrics at all"
+          description: "Either the server is down, the agent failed to load, or the scrape path broke. If the server is up, check console output for preloader errors - an engine update may have invalidated the weave."
+
+      - alert: RustMemoryCeiling
+        expr: cerberus_memory_working_set_bytes > 20 * 1024 * 1024 * 1024
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Working set above 20GB for 30 minutes"
+          description: "EDIT THE THRESHOLD for your hardware before enabling. Memory pressure on Rust servers tracks entity count; check the entity growth curve before assuming a leak."
+
+      - alert: RustEntityGrowthFast
+        expr: deriv(cerberus_entities[6h]) * 3600 > 20000
+        for: 3h
+        labels:
+          severity: info
+        annotations:
+          summary: "Entities growing faster than 20k/hour sustained"
+          description: "Entity bloat is the slow killer of server performance. This rate sustained across a wipe means either heavy player building or a spawner/mod malfunction. The composition panel shows what is growing."
