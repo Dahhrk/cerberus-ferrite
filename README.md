@@ -23,6 +23,10 @@ environment variables, `CERBERUS_PORT` and `CERBERUS_BIND`.
   save pipeline (including compiler-generated save coroutines). Histograms
   are Prometheus-native, so `histogram_quantile(0.99, ...)` answers "how
   bad are the spikes" instead of "what is the average".
+- A spike event log: any probed call over the threshold (default 50ms) is
+  recorded with method, exact duration and utc timestamp, so "the server
+  hitched at 14:32" becomes a list of what hitched, when, and by how much
+  instead of a feeling.
 - Per-type entity breakdown: exactly which entity classes compose the
   server (trees, doors, deployables, electricity), read live out of the
   game's own entity set.
@@ -79,6 +83,24 @@ Environment variables, read at server start:
 - `CERBERUS_BIND` - bind address, default 127.0.0.1. Loopback is the safe
   default; the endpoint is unauthenticated, so binding wider exposes live
   server internals to anyone who can reach the port
+- `CERBERUS_SPIKE_MS` - spike event threshold in milliseconds, default 50
+- `CERBERUS_PROBES_FILE` - path to a probe config file, overrides discovery
+
+Probe targets are configurable. Drop a `cerberus-probes.txt` in the server
+root (or `preload/`) with one rule per line to replace the built-in set:
+
+```
+# Type:Method weaves that method plus its coroutine state machine if any
+ServerMgr:Update
+ServerMgr:FixedUpdate
+SaveRestore:Save
+# Type:* weaves every method of the type
+BaseEntity:*
+```
+
+The file's hash joins the patch cache key, so editing it forces a clean
+repatch on next boot. On a panel you can write this file through the file
+manager, no shell needed.
 
 ## Endpoints
 
@@ -102,8 +124,19 @@ managed assembly folder.
 
 ## Running
 
-Copy `Cerberus.Ferrite.Preloader.dll` into the server's `preload/` folder
-and start the server as usual. Verify in the log:
+Bare metal Linux, from the server root:
+
+```
+curl -sL https://raw.githubusercontent.com/Dahhrk/cerberus-ferrite/master/scripts/install.sh | sh
+```
+
+On a panel (Pterodactyl and friends), read
+[docs/pterodactyl.md](docs/pterodactyl.md) first - the wrapper pattern in
+there is not optional decoration, it is what makes the server boot at all
+on common panel shapes.
+
+Manually: copy `Cerberus.Ferrite.Preloader.dll` into the server's
+`preload/` folder and start the server as usual. Verify in the log:
 
 ```
 Preloader Cerberus.Ferrite.Preloader ... from preload/Cerberus.Ferrite.Preloader.dll
