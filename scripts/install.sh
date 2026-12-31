@@ -13,8 +13,9 @@ mkdir -p preload
 curl -sL -o preload/Cerberus.Ferrite.Preloader.dll \
   "https://github.com/Dahhrk/cerberus-ferrite/releases/latest/download/Cerberus.Ferrite.Preloader.dll"
 
-if [ ! -s preload/Cerberus.Ferrite.Preloader.dll ]; then
-  echo "error: download failed or empty" >&2
+if [ ! -s preload/Cerberus.Ferrite.Preloader.dll ] || [ "$(head -c 2 preload/Cerberus.Ferrite.Preloader.dll)" != "MZ" ]; then
+  echo "error: download failed or not a binary (github outage or bad redirect)" >&2
+  rm -f preload/Cerberus.Ferrite.Preloader.dll
   exit 1
 fi
 

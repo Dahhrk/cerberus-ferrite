@@ -51,9 +51,15 @@ validated in production:
 #!/bin/sh
 cd /home/container
 mkdir -p preload
-if [ ! -s preload/Cerberus.Ferrite.Preloader.dll ]; then
+dll_ok() {
+  [ -s preload/Cerberus.Ferrite.Preloader.dll ] && \
+  [ "$(head -c 2 preload/Cerberus.Ferrite.Preloader.dll 2>/dev/null)" = "MZ" ]
+}
+if ! dll_ok; then
+  rm -f preload/Cerberus.Ferrite.Preloader.dll
   curl -sL -o preload/Cerberus.Ferrite.Preloader.dll \
-    "https://github.com/Dahhrk/cerberus-ferrite/releases/download/v0.1.0-alpha/Cerberus.Ferrite.Preloader.dll"
+    "https://github.com/Dahhrk/cerberus-ferrite/releases/latest/download/Cerberus.Ferrite.Preloader.dll"
+  dll_ok || echo "[cerberus] WARNING: download invalid, preloader will not load"
 fi
 export CERBERUS_BIND=0.0.0.0
 export CERBERUS_PORT=25006   # use your allocated port
